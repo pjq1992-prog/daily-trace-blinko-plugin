@@ -11,6 +11,7 @@ import {
   FLOATING_POS_STORAGE_KEY,
   VIEWPORT_MARGIN_PX,
   clampRect,
+  hasOpenPanel,
   installFloatingEntry,
   parseFloatingRatios,
   positionFromRatios,
@@ -231,6 +232,24 @@ class FakeDocument {
   getElementById(id: string): FakeElement | null {
     const walk = (node: FakeElement): FakeElement | null => {
       if (node.id === id) return node;
+      for (const child of node.children) {
+        const found = walk(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(this.documentElement);
+  }
+
+  querySelector(selector: string): FakeElement | null {
+    const classes = selector
+      .split(",")
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith("."))
+      .map((part) => part.slice(1));
+    if (classes.length === 0) return null;
+    const walk = (node: FakeElement): FakeElement | null => {
+      if (classes.some((cls) => node.classList.contains(cls))) return node;
       for (const child of node.children) {
         const found = walk(child);
         if (found) return found;
@@ -704,28 +723,139 @@ describe("floating entry dragging", () => {
     cleanup();
   });
 
-  test("panel open hides the button without removing it from DOM and close restores it", () => {
+  test("panel DOM presence hides the button and DOM removal restores it even without close events", () => {
     const doc = makeDoc();
-    const cleanup = installFloatingEntry(doc, () => undefined);
+    let clicks = 0;
+    const cleanup = installFloatingEntry(doc, () => {
+      clicks += 1;
+    });
     const button = getButton(doc);
 
-    doc.dispatchEvent({ type: FLOATING_PANEL_OPEN_EVENT });
+    // Simulate showDialog mounting a Preact subtree (.dt-root) without any
+    // dt-panel-open event at all.
+    const panel = new FakeElement("div");
+    panel.className = "dt-root";
+    doc.body.appendChild(panel);
+    expect(hasOpenPanel(doc)).toBe(true);
+    doc.observers[0].trigger();
     expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
-    // Still mounted; observer/interval ensureMounted preserves the hidden class.
+    // Hidden button ignores clicks.
+    button.click();
+    expect(clicks).toBe(0);
+
+    // Blinko showDialog clears the container innerHTML on close: panel removed,
+    // no dt-panel-close event, no Preact unmount cleanup. Observer must restore.
+    panel.remove();
+    expect(hasOpenPanel(doc)).toBe(false);
+    doc.observers[0].trigger();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
+    expect(getButton(doc)).toBe(button);
+    button.click();
+    expect(clicks).toBe(1);
+    cleanup();
+  });
+
+  test("DOM removal also recovers via interval fallback and before pointer/click handling", () => {
+    const doc = makeDoc();
+    let clicks = 0;
+    const cleanup = installFloatingEntry(doc, () => {
+      clicks += 1;
+    });
+    const button = getButton(doc);
+    const panel = new FakeElement("div");
+    panel.className = "dt-overlay";
+    doc.body.appendChild(panel);
+    doc.intervals[0].fn();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+
+    // Remove DOM without triggering observer: interval restores.
+    panel.remove();
+    doc.intervals[0].fn();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
+
+    // Hide again, remove DOM, and click directly before observer/interval run:
+    // click listener syncs visibility first and opens the panel.
+    const panel2 = new FakeElement("div");
+    panel2.className = "dt-root";
+    doc.body.appendChild(panel2);
+    doc.observers[0].trigger();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+    panel2.remove();
+    button.click();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
+    expect(clicks).toBe(1);
+    cleanup();
+  });
+
+  test("panel hide/show keeps drag position style and hidden button stays mounted", () => {
+    const { doc, button, cleanup } = setup();
+    button.dispatchEvent(pointer("pointerdown", { clientX: 950, clientY: 750 }));
+    doc.dispatchEvent(pointer("pointermove", { clientX: 530, clientY: 350 }));
+    doc.dispatchEvent(pointer("pointerup", { clientX: 530, clientY: 350 }));
+    expect(button.style.left).toBe("892px");
+    expect(button.style.top).toBe("300px");
+
+    const panel = new FakeElement("div");
+    panel.className = "dt-root";
+    doc.body.appendChild(panel);
+    doc.observers[0].trigger();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+    expect(button.parentNode).toBe(doc.body);
+    // Hide/re-mount cycle preserves hidden class while panel is open.
     button.remove();
     doc.observers[0].trigger();
     expect(getButton(doc)).toBe(button);
     expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
 
-    // Nested open requires two closes.
+    panel.remove();
+    doc.observers[0].trigger();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
+    // Inline dragged position is preserved across hide/show.
+    expect(button.style.left).toBe("892px");
+    expect(button.style.top).toBe("300px");
+    expect(storedRatios(doc)).toBeTruthy();
+
+    // Dragging still works after close/restore.
+    button.dispatchEvent(pointer("pointerdown", { clientX: 950, clientY: 750 }));
+    doc.dispatchEvent(pointer("pointermove", { clientX: 450, clientY: 350 }));
+    expect(button.classList.contains(FLOATING_DRAGGING_CLASS)).toBe(true);
+    expect(button.style.left).toBe("392px");
+    doc.dispatchEvent(pointer("pointerup", { clientX: 450, clientY: 350 }));
+    expect(button.style.left).toBe("8px");
+    cleanup();
+  });
+
+  test("panel events work as auxiliary while DOM presence remains authoritative", () => {
+    const doc = makeDoc();
+    const cleanup = installFloatingEntry(doc, () => undefined);
+    const button = getButton(doc);
+
+    const panel = new FakeElement("div");
+    panel.className = "dt-root";
+    doc.body.appendChild(panel);
     doc.dispatchEvent({ type: FLOATING_PANEL_OPEN_EVENT });
     doc.dispatchEvent({ type: FLOATING_PANEL_CLOSE_EVENT });
+    // DOM still contains the panel -> stays hidden despite close event.
     expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+
+    panel.remove();
     doc.dispatchEvent({ type: FLOATING_PANEL_CLOSE_EVENT });
     expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
 
-    // Extra close is harmless.
-    doc.dispatchEvent({ type: FLOATING_PANEL_CLOSE_EVENT });
+    // Stale open event without panel DOM cannot keep it hidden after sync.
+    doc.dispatchEvent({ type: FLOATING_PANEL_OPEN_EVENT });
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+    button.click();
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
+
+    // Event open also hides immediately when used as auxiliary.
+    const panel2 = new FakeElement("div");
+    panel2.className = "dt-root";
+    doc.body.appendChild(panel2);
+    doc.dispatchEvent({ type: FLOATING_PANEL_OPEN_EVENT });
+    expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(true);
+    panel2.remove();
+    doc.observers[0].trigger();
     expect(button.classList.contains(FLOATING_HIDDEN_CLASS)).toBe(false);
     cleanup();
   });

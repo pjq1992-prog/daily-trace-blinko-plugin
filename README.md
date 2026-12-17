@@ -4,10 +4,15 @@
 
 - 插件标识：`daily-trace-entry`
 - GitHub 仓库：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin>
-- 发布包地址：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.3/release.zip>
+- 发布包地址：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.4/release.zip>
 - 默认 API 地址：`http://192.168.3.165:8787`
 - 构建产物：`release/index.js`（已随源码提交，可直接安装）
 - 参考规范：官方模板 `blinko-space/blinko-plugin-template`、[插件开发文档](https://docs.blinko.space/zh/plugins/get-started)、[插件 API 参考](https://docs.blinko.space/zh/plugins/api-reference)、[设置面板](https://docs.blinko.space/zh/plugins/setting-panel)
+
+## v1.0.4 更新要点
+
+- **修复面板关闭后悬浮按钮不恢复**：线上实测 Blinko 的 `showDialog` 关闭时直接清空容器 `innerHTML`，Preact 子树不会正常卸载，App 的 `useEffect` cleanup 不一定触发 `dt-panel-close`，导致按钮一直保持 `dt-floating-hidden`。v1.0.4 将面板打开状态改为**以 DOM 实际存在为准**（`hasOpenPanel(doc) = !!doc.querySelector('.dt-root, .dt-overlay')`，不含悬浮按钮自身）：`MutationObserver` 回调、1.5 秒 interval 兜底、`ensureMounted` 以及 pointerdown / click 处理前后都会调用 `syncVisibility()`——检测到面板节点即隐藏按钮，面板节点从 DOM 移除后立即移除隐藏类并恢复可点击/可拖动。`dt-panel-open` / `dt-panel-close` 事件仍保留作为辅助，但即使未触发也能恢复；隐藏/显示过程不会重置用户拖动后的内联位置样式与 `dt-floating-pos-v1` 记忆。
+- **回归验证**：更新 `floating` 测试覆盖「面板 DOM 存在时隐藏 → DOM 清除后恢复显示并可点击」，以及无事件时通过 observer/interval/pointer/click 同步恢复、隐藏期间按钮仍挂载、隐藏/恢复后保留拖动位置并继续可拖动；原有拖动阈值、边界 clamp、左右吸附、比例持久化与 resize clamp 测试继续通过（`bun test` 111 个测试全过）。
 
 ## v1.0.3 更新要点
 
@@ -30,9 +35,9 @@
    - 插件 `init()` 时向 `document.body` 注入固定定位按钮 `#dt-floating-entry`（文字「每日留痕」+ 内联搜索图标），桌面默认在页面右下角（`right: 16px; bottom: calc(16px + env(safe-area-inset-bottom))`），移动端（`≤768px`）默认上移到 Blinko 底部导航栏上方（`right: 12px; bottom: calc(80px + env(safe-area-inset-bottom, 0px))`），触控尺寸 ≥ 44px，`z-index: 9999`。
    - 不依赖编辑器工具栏，登录后任意 Blinko 页面（桌面与手机浏览器）都可见；点击后优先通过 `window.Blinko.showDialog({title, size:"lg", content})` 打开展示现有搜索/日报面板，`showDialog` 不可用时退回自建浮层。
    - 支持 Pointer Events 拖动（鼠标/触屏/触控笔）：`touch-action: none; user-select: none; cursor: grab`，仅主指针生效；移动超过 5px 进入拖动态（`cursor: grabbing`、禁用过渡），实时更新 `left/top` 并限制在视口内（8px 边距），拖动结束抑制一次 click；未超过阈值按普通点击打开面板。松手吸附最近左右边缘（保留当前 y，平滑过渡）；位置以比例持久化到 localStorage `dt-floating-pos-v1`，加载/窗口 resize/旋转后恢复并重新 clamp；无记忆时使用默认 CSS 位置。
-   - 打开搜索/日报面板期间（含 fallback overlay 路径）通过 `dt-panel-open` / `dt-panel-close` 事件切换 `dt-floating-hidden` 隐藏按钮，关闭后恢复；隐藏期间按钮仍在 DOM 中，`MutationObserver`/定时器 `ensureMounted` 正常工作。设置面板提供「恢复悬浮按钮默认位置」按钮（清除 localStorage 并恢复默认 CSS 位置）。
+   - 面板打开期间（含 fallback overlay 路径）隐藏按钮，关闭后恢复：以 DOM 实际存在（`.dt-root` / `.dt-overlay`）为主机制，`MutationObserver`、定时检查及 pointerdown/click 前后同步可见性；`dt-panel-open` / `dt-panel-close` 事件作为辅助。即使 Blinko `showDialog` 直接清空 `innerHTML` 导致不触发事件，按钮也会在 DOM 移除后自动恢复显示/可点击/可拖动，并保留拖动位置。隐藏期间按钮仍在 DOM 中。设置面板提供「恢复悬浮按钮默认位置」按钮（清除 localStorage 并恢复默认 CSS 位置）。
    - 按钮样式由 `<style id="dt-floating-entry-style">` 注入到 `document.head`；采用半透明深色背景 + 高对比文字与 `currentColor` 图标，浅色/深色主题下均可辨认。
-   - 通过 `MutationObserver` + 1.5 秒定时兜底检查保证 SPA 路由切换/前端重渲染后按钮仍挂载且不重复；插件 `destroy()` 时移除按钮、监听器、观察器、定时器与样式（保留位置记忆 localStorage）。
+   - 通过 `MutationObserver` + 1.5 秒定时兜底检查保证 SPA 路由切换/前端重渲染后按钮仍挂载且不重复，并同步面板 DOM 显隐状态；插件 `destroy()` 时移除按钮、监听器、观察器、定时器与样式（保留位置记忆 localStorage）。
    - 刷新 Blinko 页面后出现常驻「每日留痕」悬浮按钮，点击即可搜索记录 / 查看日报；如未看到请强制刷新页面或清理浏览器缓存。
 
 1. **工具栏入口**
@@ -59,7 +64,7 @@
 
 4. **插件元数据**
    - `plugin.json` 包含 `name`、`author`、`url`、`version`、`minAppVersion`、`displayName`（含中文）、`description`（含中文）、`readme`。
-   - `plugin.json` 已填写真实仓库地址 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`、版本 `1.0.3`，并包含中英文 `displayName`/`description` 与 `readme` 指向；如迁移仓库只需同步修改该 `url`。
+   - `plugin.json` 已填写真实仓库地址 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`、版本 `1.0.4`，并包含中英文 `displayName`/`description` 与 `readme` 指向；如迁移仓库只需同步修改该 `url`。
 
 ## 目录结构
 
@@ -95,15 +100,15 @@ blinko-plugin/
 插件已发布到公开 GitHub 仓库并按 Blinko 服务端要求提供 Release 压缩包：
 
 - 仓库：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin`
-- Release：tag `v1.0.3`，资产 `release.zip`
-- 下载地址：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.3/release.zip`（`release.zip` 根目录直接包含 `index.js`）
+- Release：tag `v1.0.4`，资产 `release.zip`
+- 下载地址：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.4/release.zip`（`release.zip` 根目录直接包含 `index.js`）
 
 安装步骤：
 
 1. 打开 Blinko（如 `http://192.168.3.161:1111`）→ 设置 → 插件设置。
 2. 在「插件市场」页签点击「从 GitHub 安装」按钮（GitHub 图标）。
 3. 输入 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin` 并点击安装。
-4. Blinko 服务端会下载 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.3/release.zip`，解压到 `.blinko/plugins/<安装目录>/`，写入数据库 `plugin` 表；刷新页面后加载插件。
+4. Blinko 服务端会下载 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.4/release.zip`，解压到 `.blinko/plugins/<安装目录>/`，写入数据库 `plugin` 表；刷新页面后加载插件。
 5. 刷新后在 设置 → 插件设置 → 已安装 中可看到已安装的插件，点击 ⚙ 可配置 API 地址；刷新页面后右下角会出现常驻「每日留痕」悬浮按钮（点击搜索/看日报），打开笔记编辑器仍会出现「每日留痕」工具栏图标，笔记右键菜单仍保留「在每日留痕中搜索」和「查看当日日报」。若未看到悬浮按钮，请强制刷新页面或清理 Blinko 静态缓存后再试。
 
 说明：Blinko 的「从 GitHub 安装」会以仓库名（此处为 `daily-trace-blinko-plugin`）作为安装目录名与卡片标题，插件自身元数据中的 `name` 仍为 `daily-trace-entry`，不影响加载与设置保存。若希望以 `daily-trace-entry` 名称出现在插件市场，可按官方流程运行 `bun run release:publish` 提交市场审核。
@@ -149,7 +154,7 @@ blinko-plugin/
    ```sql
    INSERT INTO plugin (metadata, path, "isUse", "isDev", "createdAt", "updatedAt")
    VALUES (
-     '{"name":"daily-trace-entry","author":"每日留痕","url":"https://github.com/pjq1992-prog/daily-trace-blinko-plugin","version":"1.0.3","minAppVersion":"0.0.0","displayName":{"default":"Daily Trace Entry","zh":"每日留痕入口"},"description":{"default":"Search Daily Trace records and view daily summaries directly inside Blinko.","zh":"在 Blinko 中直接检索每日留痕记录、查看每日日报。"}}'::jsonb,
+     '{"name":"daily-trace-entry","author":"每日留痕","url":"https://github.com/pjq1992-prog/daily-trace-blinko-plugin","version":"1.0.4","minAppVersion":"0.0.0","displayName":{"default":"Daily Trace Entry","zh":"每日留痕入口"},"description":{"default":"Search Daily Trace records and view daily summaries directly inside Blinko.","zh":"在 Blinko 中直接检索每日留痕记录、查看每日日报。"}}'::jsonb,
      '/plugins/daily-trace-entry/index.js',
      true,
      false,
@@ -201,7 +206,7 @@ bun run dev          # blinko-cli dev server，本地开发热更新（WebSocket
 
 本次交付的本地验证结果：
 
-- `bun test`：108 个测试全部通过（6 个文件：URL 拼接（含 `/files/` 与 token/download 参数）、日期格式化、Markdown 安全转义/渲染、`/records.json` 客户端与错误处理、配置存储回退（含 `fileToken`）、笔记提取、关键词高亮转义、匹配项过滤/卡片模型/全部附件/图片类型判断、全局悬浮按钮（拖动/阈值/边界/吸附/比例持久化/恢复/resize clamp/面板避让/恢复默认位置））。
+- `bun test`：111 个测试全部通过（6 个文件：URL 拼接（含 `/files/` 与 token/download 参数）、日期格式化、Markdown 安全转义/渲染、`/records.json` 客户端与错误处理、配置存储回退（含 `fileToken`）、笔记提取、关键词高亮转义、匹配项过滤/卡片模型/全部附件/图片类型判断、全局悬浮按钮（拖动/阈值/边界/吸附/比例持久化/恢复/resize clamp/面板 DOM 存在检测避让/恢复默认位置））。
 - `bun run typecheck`：通过（无报错）。
 - `bun run build`：通过，生成 `release/index.js`（ES 格式 + SystemJS 注册，仅此一个发布文件，无外部依赖）。
 
@@ -210,6 +215,6 @@ bun run dev          # blinko-cli dev server，本地开发热更新（WebSocket
 - Markdown 渲染是安全优先的有限子集（标题、加粗、行内代码、列表、引用、分隔线、代码块）；不渲染表格、图片和链接。
 - 全局入口为固定悬浮按钮（v1.0.1 起，v1.0.3 起可拖动并记忆位置）；工具栏图标仍由 Blinko 的 `addToolBarIcon` 渲染在笔记编辑器工具栏内，笔记右键菜单在 Blinko 笔记卡片上下文菜单中显示。
 - 图片内嵌预览支持浏览器可解码的常见格式（png/jpg/jpeg/gif/webp/bmp/avif）；HEIC/HEIF/TIFF 等浏览器难解码格式会按普通附件新标签打开。若后端启用了 `FILE_ACCESS_TOKEN`，需在设置面板填写同一 Token，否则图片预览会加载失败并提示检查 Token。
-- 插件已发布到公开仓库 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`（tag `v1.0.3`，资产 `release.zip`）；离线侧载仍需要手动登记数据库记录。
+- 插件已发布到公开仓库 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`（tag `v1.0.4`，资产 `release.zip`）；离线侧载仍需要手动登记数据库记录。
 - 搜索结果精准展示依赖后端 `/records.json` 的结构化契约；旧后端仅提供 `/records` Markdown 时搜索会返回友好错误提示。
 - Blinko 的「从 GitHub 安装」以仓库名作为安装目录名与卡片标题（本仓库为 `daily-trace-blinko-plugin`），插件自身 `name` 为 `daily-trace-entry`；如要进入插件市场需按官方流程提交审核。

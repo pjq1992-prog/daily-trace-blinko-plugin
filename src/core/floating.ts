@@ -306,6 +306,41 @@ function clearStoredRatios(doc?: Document | null): void {
   }
 }
 
+/**
+ * Whether the plugin panel currently exists in the DOM. Blinko's showDialog
+ * clears its container innerHTML on close without unmounting the Preact tree,
+ * so mount/unmount events alone are not reliable; DOM presence is authoritative.
+ */
+export function hasOpenPanel(doc: Document): boolean {
+  try {
+    const target = doc as any;
+    if (typeof target.querySelector === "function") {
+      return Boolean(target.querySelector(".dt-root, .dt-overlay"));
+    }
+  } catch {
+    // Fall through: treat missing querySelector support as no panel.
+  }
+  return false;
+}
+
+/**
+ * Sync the floating button visibility with the actual DOM: hidden while a
+ * `.dt-root` / `.dt-overlay` panel exists, restored otherwise. Always keeps
+ * the button mounted and preserves its inline drag position style.
+ */
+function syncVisibility(doc: Document, state: FloatingState): void {
+  const panelOpen = hasOpenPanel(doc);
+  if (panelOpen) {
+    state.hidden = true;
+    addClass(state.button, FLOATING_HIDDEN_CLASS);
+    return;
+  }
+  // No panel in the DOM: stale open/close events must never keep it hidden.
+  state.openPanels = 0;
+  state.hidden = false;
+  removeClass(state.button, FLOATING_HIDDEN_CLASS);
+}
+
 function ensureStyle(doc: Document) {
   if (doc.getElementById(FLOATING_ENTRY_STYLE_ID)) return;
   const style = doc.createElement("style");
@@ -506,6 +541,13 @@ export function installFloatingEntry(
   };
 
   state.listener = (event?: any) => {
+    syncVisibility(doc, state);
+    if (state.hidden) {
+      state.suppressClick = false;
+      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      return;
+    }
     if (state.suppressClick) {
       state.suppressClick = false;
       if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -521,6 +563,8 @@ export function installFloatingEntry(
 
   state.pointerDownListener = (event?: any) => {
     if (!event) return;
+    syncVisibility(doc, state);
+    if (state.hidden) return;
     if (state.drag) return;
     if (event.isPrimary === false) return;
     if (typeof event.button === "number" && event.button !== 0) return;
@@ -624,6 +668,8 @@ export function installFloatingEntry(
     applyRatios(doc, state, state.ratios);
   };
 
+  // Auxiliary event listeners: hide/show immediately when App events fire,
+  // but DOM presence in syncVisibility() remains the authoritative source.
   state.panelOpenListener = () => {
     state.openPanels += 1;
     state.hidden = true;
@@ -632,10 +678,7 @@ export function installFloatingEntry(
 
   state.panelCloseListener = () => {
     state.openPanels = Math.max(0, state.openPanels - 1);
-    if (state.openPanels === 0) {
-      state.hidden = false;
-      removeClass(button, FLOATING_HIDDEN_CLASS);
-    }
+    syncVisibility(doc, state);
   };
 
   button.addEventListener("click", state.listener);
@@ -656,16 +699,17 @@ export function installFloatingEntry(
     applyRatios(doc, state, restored);
   }
 
+  // Initial visibility sync in case a panel is already open during mount.
+  syncVisibility(doc, state);
+
   const ensureMounted = () => {
     if (!states.has(doc as unknown as object)) return;
     ensureStyle(doc);
     const current = doc.getElementById(FLOATING_ENTRY_ID);
     if (!current) {
       doc.body?.appendChild(state.button);
-      if (state.hidden && !hasClass(state.button, FLOATING_HIDDEN_CLASS)) {
-        addClass(state.button, FLOATING_HIDDEN_CLASS);
-      }
     }
+    syncVisibility(doc, state);
   };
 
   const runtime = getRuntime(doc);
@@ -674,7 +718,10 @@ export function installFloatingEntry(
     (typeof MutationObserver !== "undefined" ? MutationObserver : undefined);
   if (typeof ObserverCtor === "function") {
     try {
-      const observer: ObserverLike = new ObserverCtor(() => ensureMounted());
+      const observer: ObserverLike = new ObserverCtor(() => {
+        ensureMounted();
+        syncVisibility(doc, state);
+      });
       const target = doc.body ?? doc.documentElement;
       if (target) {
         observer.observe(target, { childList: true, subtree: true });
