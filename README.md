@@ -4,14 +4,21 @@
 
 - 插件标识：`daily-trace-entry`
 - GitHub 仓库：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin>
-- 发布包地址：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.1/release.zip>
+- 发布包地址：<https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.2/release.zip>
 - 默认 API 地址：`http://192.168.3.165:8787`
 - 构建产物：`release/index.js`（已随源码提交，可直接安装）
 - 参考规范：官方模板 `blinko-space/blinko-plugin-template`、[插件开发文档](https://docs.blinko.space/zh/plugins/get-started)、[插件 API 参考](https://docs.blinko.space/zh/plugins/api-reference)、[设置面板](https://docs.blinko.space/zh/plugins/setting-panel)
 
+## v1.0.2 更新要点
+
+- 搜索改为请求结构化接口 `GET <apiBase>/records.json?q=...&day=YYYY-MM-DD&limit=20`（10 秒超时），按返回的 `highlights` / `entities` / `attachments` 渲染**仅与关键词关联**的片段、标签与附件，不再把整条记录 Markdown 全部铺开。
+- 全新卡片化搜索结果界面：与 Blinko 主题变量（`--secondbackground`、`--foreground`、`--border`、`--primary`、`--radius` 等）统一，支持明/暗主题与 390px 手机宽度；每条记录显示标题、日期/类型/状态徽章、匹配片段（关键词安全转义后 `<mark>` 高亮）、匹配标签与匹配附件，并提示被隐藏的无关标签/未匹配附件数量。
+- 精简搜索栏：仅保留关键词输入、紧凑日期过滤、「搜索」与「今日日报」按钮；移除 Limit 输入框与顶部 API 地址行（API 地址在设置面板中配置），支持回车搜索、加载骨架/加载态、结果摘要行与筛选 chips（可单独清除或重置）、无结果空状态、出错友好提示与重试。
+- 「今日日报」继续请求 `/daily/<today>.md` 并以安全 Markdown 渲染在独立面板中，带「返回搜索」；全局悬浮按钮 `#dt-floating-entry`、工具栏图标、笔记右键菜单、设置面板与 i18n 行为保持不变。
+
 ## 功能
 
-0. **全局悬浮按钮（v1.0.1 新增）**
+0. **全局悬浮按钮（v1.0.1 新增，v1.0.2 保留）**
    - 插件 `init()` 时向 `document.body` 注入固定定位按钮 `#dt-floating-entry`（文字「每日留痕」+ 内联搜索图标），固定在页面右下角（`right: 16px; bottom: calc(16px + env(safe-area-inset-bottom))`，移动端自动收窄边距，触控尺寸 ≥ 44px，`z-index: 9999`）。
    - 不依赖编辑器工具栏，登录后任意 Blinko 页面（桌面与手机浏览器）都可见；点击后优先通过 `window.Blinko.showDialog({title, size:"lg", content})` 打开展示现有搜索/日报面板，`showDialog` 不可用时退回自建浮层。
    - 按钮样式由 `<style id="dt-floating-entry-style">` 注入到 `document.head`；采用半透明深色背景 + 高对比文字与 `currentColor` 图标，浅色/深色主题下均可辨认。
@@ -21,9 +28,11 @@
 1. **工具栏入口**
    - 通过 `window.Blinko.addToolBarIcon` 注册「每日留痕」图标（显示在 Blinko 笔记编辑器的工具栏中）。
    - 点击后通过 `window.Blinko.showDialog` 打开插件面板（若 `showDialog` 不可用则自动退回自建浮层）。
-   - 支持关键词搜索：请求 `<apiBase>/records?q=...`，可选 `day=YYYY-MM-DD` 过滤与 `limit`（留空使用接口默认 20）。
-   - 「今日日报」按钮：按本地日期生成 `YYYY-MM-DD`，请求 `<apiBase>/daily/<today>.md`。
-   - 显示加载中 / 网络错误 / HTTP 错误 / 空结果提示；返回的 Markdown 文本先做 HTML 安全转义，再按白名单渲染为有限的 Markdown 标签（不生成任何链接，不直接注入未转义内容）。
+   - 搜索栏：主界面只保留关键词输入、紧凑日期过滤（可选，留空为浏览模式）、「搜索」主按钮与「今日日报」次按钮；回车即可搜索；不再显示 Limit 输入框与顶部 API 地址行（API 地址在设置面板中修改）。
+   - 搜索请求：`GET <apiBase>/records.json?q=<关键词>&day=YYYY-MM-DD&limit=20`（`limit` 固定 20，10 秒超时，`Accept: application/json`）。返回 JSON 的 `highlights` / `entities` / `attachments` 由后端按关键词过滤，插件只渲染这些匹配项；旧记录字段缺失/null 时安全回退。无结果、`ok:false`、非 2xx、超时与网络错误均给出中文提示与重试按钮。
+   - 结果摘要行：显示「找到 N 条相关记录」（若 `returned < total` 注明「显示前 returned 条」）、当前筛选条件 chips（关键词/日期，可单独清除或「重置」）；关键词搜索时提示「仅显示与关键词关联的内容」。
+   - 记录卡片：圆角卡片 + 标题（缺省「未命名记录」）+ 日期/类型（PDF/图片/语音/备忘/待办/其他）/状态（待确认 warning，done 不显示）徽章；匹配片段按字段标签（标题/摘要/正文/附件文字/附件描述）展示 `excerpt`，附件类附 `filename`；关键词按空白切分、大小写不敏感，源码 HTML 先安全转义再用 `<mark>` 高亮；匹配标签中文映射（人物/机构/项目/地点/金额/日期/状态/关键词/类型）以 chips 排列，超过部分显示「共 N 个标签，已隐藏 N 个无关标签」；匹配附件显示文件图标 + 文件名，未匹配数量显示「另有 N 个附件未匹配」。不展示整段正文/摘要或全量实体与附件。
+   - 状态与日报：未搜索时展示简洁引导与示例关键词（发票/合同/项目名）；空结果显示「没有找到与「xxx」相关的记录」及建议；加载中显示轻量提示与骨架卡片；「今日日报」按本地日期请求 `<apiBase>/daily/<today>.md`，在卡片面板中以安全 Markdown 白名单渲染（不生成链接、不注入未转义 HTML），并提供「返回搜索」。
 
 2. **笔记右键菜单**
    - 「在每日留痕中搜索」：优先使用笔记 `title` 作为 `q`；无标题时取 `content` 前 30 个字符（合并空白后按 Unicode 码点截取），打开面板并自动执行搜索。
@@ -36,7 +45,7 @@
 
 4. **插件元数据**
    - `plugin.json` 包含 `name`、`author`、`url`、`version`、`minAppVersion`、`displayName`（含中文）、`description`（含中文）、`readme`。
-   - `plugin.json` 已填写真实仓库地址 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`、版本 `1.0.1`，并包含中英文 `displayName`/`description` 与 `readme` 指向；如迁移仓库只需同步修改该 `url`。
+   - `plugin.json` 已填写真实仓库地址 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`、版本 `1.0.2`，并包含中英文 `displayName`/`description` 与 `readme` 指向；如迁移仓库只需同步修改该 `url`。
 
 ## 目录结构
 
@@ -53,9 +62,10 @@ blinko-plugin/
 │   ├── styles.ts          # 内联作用域样式（随 JS 打包，不依赖外部 CSS）
 │   ├── locales/           # en/zh 文案资源
 │   └── core/
-│       ├── api.ts         # URL 拼接、日期格式化、fetch 超时与错误归类
+│       ├── api.ts         # URL 拼接、日期格式化、JSON/Markdown fetch 超时与错误归类
 │       ├── config.ts      # Blinko 配置存储 + localStorage 回退
 │       ├── markdown.ts    # HTML 安全转义与安全 Markdown 渲染
+│       ├── records.ts     # /records.json 类型归一化、关键词高亮、卡片视图模型与标签映射
 │       └── note.ts        # 从 Blinko 笔记提取搜索词与日期
 ├── tests/                 # 离线单元测试（bun test）
 └── release/
@@ -71,15 +81,15 @@ blinko-plugin/
 插件已发布到公开 GitHub 仓库并按 Blinko 服务端要求提供 Release 压缩包：
 
 - 仓库：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin`
-- Release：tag `v1.0.1`，资产 `release.zip`
-- 下载地址：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.1/release.zip`（`release.zip` 根目录直接包含 `index.js`）
+- Release：tag `v1.0.2`，资产 `release.zip`
+- 下载地址：`https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.2/release.zip`（`release.zip` 根目录直接包含 `index.js`）
 
 安装步骤：
 
 1. 打开 Blinko（如 `http://192.168.3.161:1111`）→ 设置 → 插件设置。
 2. 在「插件市场」页签点击「从 GitHub 安装」按钮（GitHub 图标）。
 3. 输入 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin` 并点击安装。
-4. Blinko 服务端会下载 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.1/release.zip`，解压到 `.blinko/plugins/<安装目录>/`，写入数据库 `plugin` 表；刷新页面后加载插件。
+4. Blinko 服务端会下载 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin/releases/download/v1.0.2/release.zip`，解压到 `.blinko/plugins/<安装目录>/`，写入数据库 `plugin` 表；刷新页面后加载插件。
 5. 刷新后在 设置 → 插件设置 → 已安装 中可看到已安装的插件，点击 ⚙ 可配置 API 地址；刷新页面后右下角会出现常驻「每日留痕」悬浮按钮（点击搜索/看日报），打开笔记编辑器仍会出现「每日留痕」工具栏图标，笔记右键菜单仍保留「在每日留痕中搜索」和「查看当日日报」。若未看到悬浮按钮，请强制刷新页面或清理 Blinko 静态缓存后再试。
 
 说明：Blinko 的「从 GitHub 安装」会以仓库名（此处为 `daily-trace-blinko-plugin`）作为安装目录名与卡片标题，插件自身元数据中的 `name` 仍为 `daily-trace-entry`，不影响加载与设置保存。若希望以 `daily-trace-entry` 名称出现在插件市场，可按官方流程运行 `bun run release:publish` 提交市场审核。
@@ -125,7 +135,7 @@ blinko-plugin/
    ```sql
    INSERT INTO plugin (metadata, path, "isUse", "isDev", "createdAt", "updatedAt")
    VALUES (
-     '{"name":"daily-trace-entry","author":"每日留痕","url":"https://github.com/pjq1992-prog/daily-trace-blinko-plugin","version":"1.0.1","minAppVersion":"0.0.0","displayName":{"default":"Daily Trace Entry","zh":"每日留痕入口"},"description":{"default":"Search Daily Trace records and view daily summaries directly inside Blinko.","zh":"在 Blinko 中直接检索每日留痕记录、查看每日日报。"}}'::jsonb,
+     '{"name":"daily-trace-entry","author":"每日留痕","url":"https://github.com/pjq1992-prog/daily-trace-blinko-plugin","version":"1.0.2","minAppVersion":"0.0.0","displayName":{"default":"Daily Trace Entry","zh":"每日留痕入口"},"description":{"default":"Search Daily Trace records and view daily summaries directly inside Blinko.","zh":"在 Blinko 中直接检索每日留痕记录、查看每日日报。"}}'::jsonb,
      '/plugins/daily-trace-entry/index.js',
      true,
      false,
@@ -146,11 +156,11 @@ blinko-plugin/
 ## 使用说明
 
 1. **打开面板**：点击页面右下角常驻的「每日留痕」悬浮按钮（任意页面均可）；或在任意笔记编辑器的工具栏点击「每日留痕」图标；或在笔记卡片右键菜单选择「在每日留痕中搜索」/「查看当日日报」。
-2. **搜索**：输入关键词（可同时选日期过滤和 limit），点击「搜索」或按回车。结果显示在面板下方，带加载/空结果/错误状态。
+2. **搜索**：输入关键词（可同时选日期过滤），点击「搜索」或按回车。结果以卡片展示仅与关键词关联的匹配片段/标签/附件；仅选日期时为浏览模式（展示摘要预览），带加载/空结果/错误状态。
 3. **今日日报**：点击「今日日报」按浏览器本地日期请求 `/daily/<today>.md` 并展示。
 4. **修改 API 地址**：设置 → 插件设置 → 已安装 → 每日留痕入口 ⚙ → 修改「每日留痕 API 地址」→ 保存设置（输入空值会恢复默认地址）。
 5. **接口约定**：本插件按以下 API 实现（跨域 fetch 可用）：
-   - `GET <apiBase>/records?q=<关键词>&semantic=<可选>&day=YYYY-MM-DD&limit=20` → `text/markdown`
+   - `GET <apiBase>/records.json?q=<关键词>&semantic=<可选>&day=YYYY-MM-DD&limit=20` → JSON（`{ok, query, total, returned, records:[{title, kind, status, highlights, entities, attachments, entity_total, attachment_total}]}`）
    - `GET <apiBase>/daily/<YYYY-MM-DD>.md` → `text/markdown`
 
 ## 依赖 API CORS 的说明
@@ -175,13 +185,14 @@ bun run dev          # blinko-cli dev server，本地开发热更新（WebSocket
 
 本次交付的本地验证结果：
 
-- `bun test`：51 个测试全部通过（5 个文件：URL 拼接、日期格式化、Markdown 安全转义/渲染、配置存储回退、笔记提取、fetch 超时/HTTP/网络错误处理、全局悬浮按钮挂载/去重/点击/恢复/清理）。
+- `bun test`：76 个测试全部通过（6 个文件：URL 拼接、日期格式化、Markdown 安全转义/渲染、`/records.json` 客户端与错误处理、配置存储回退、笔记提取、关键词高亮转义、匹配项过滤/卡片模型/摘要与空状态、全局悬浮按钮）。
 - `bun run typecheck`：通过（无报错）。
-- `bun run build`：通过，生成 `release/index.js`（约 63 kB，ES 格式 + SystemJS 注册，仅此一个发布文件，无外部依赖）。
+- `bun run build`：通过，生成 `release/index.js`（约 86 kB，ES 格式 + SystemJS 注册，仅此一个发布文件，无外部依赖）。
 
 ## 已知限制
 
 - Markdown 渲染是安全优先的有限子集（标题、加粗、行内代码、列表、引用、分隔线、代码块）；不渲染表格、图片和链接。
 - 全局入口为页面右下角固定悬浮按钮（v1.0.1 起）；工具栏图标仍由 Blinko 的 `addToolBarIcon` 渲染在笔记编辑器工具栏内，笔记右键菜单在 Blinko 笔记卡片上下文菜单中显示。
-- 插件已发布到公开仓库 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`（tag `v1.0.1`，资产 `release.zip`）；离线侧载仍需要手动登记数据库记录。
+- 插件已发布到公开仓库 `https://github.com/pjq1992-prog/daily-trace-blinko-plugin`（tag `v1.0.2`，资产 `release.zip`）；离线侧载仍需要手动登记数据库记录。
+- 搜索结果精准展示依赖后端 `/records.json` 的结构化契约；旧后端仅提供 `/records` Markdown 时搜索会返回友好错误提示。
 - Blinko 的「从 GitHub 安装」以仓库名作为安装目录名与卡片标题（本仓库为 `daily-trace-blinko-plugin`），插件自身 `name` 为 `daily-trace-entry`；如要进入插件市场需按官方流程提交审核。

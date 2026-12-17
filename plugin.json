@@ -2,7 +2,7 @@
   "name": "daily-trace-entry",
   "author": "每日留痕",
   "url": "https://github.com/pjq1992-prog/daily-trace-blinko-plugin",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minAppVersion": "0.0.0",
   "displayName": {
     "default": "Daily Trace Entry",

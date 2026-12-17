@@ -1,6 +1,6 @@
 {
   "name": "daily-trace-entry-blinko-plugin",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "type": "module",
   "description": "Blinko 内置入口插件：在 Blinko 中搜索每日留痕记录与查看日报",
   "scripts": {

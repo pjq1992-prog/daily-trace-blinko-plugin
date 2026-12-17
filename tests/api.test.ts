@@ -3,13 +3,14 @@ import {
   ApiError,
   apiErrorMessage,
   buildDailyUrl,
-  buildRecordsUrl,
+  buildRecordsJsonUrl,
   fetchDaily,
+  fetchJson,
   fetchMarkdown,
   formatLocalDate,
   isValidDateString,
   parseLocalDateValue,
-  searchRecords,
+  searchRecordsJson,
 } from "../src/core/api";
 import { DEFAULT_API_BASE, normalizeBaseUrl } from "../src/core/config";
 
@@ -28,34 +29,34 @@ describe("URL building", () => {
     expect(normalizeBaseUrl("///")).toBe(DEFAULT_API_BASE);
   });
 
-  test("builds records URL with encoded CJK query and stable parameter order", () => {
-    const url = buildRecordsUrl("http://192.168.3.165:8787/", {
+  test("builds records.json URL with encoded CJK query and stable parameter order", () => {
+    const url = buildRecordsJsonUrl("http://192.168.3.165:8787/", {
       q: "每日 留痕&测试",
       semantic: "会议记录",
       day: "2026-12-17",
       limit: 20,
     });
     expect(url).toBe(
-      "http://192.168.3.165:8787/records?q=%E6%AF%8F%E6%97%A5%20%E7%95%99%E7%97%95%26%E6%B5%8B%E8%AF%95&semantic=%E4%BC%9A%E8%AE%AE%E8%AE%B0%E5%BD%95&day=2026-12-17&limit=20"
+      "http://192.168.3.165:8787/records.json?q=%E6%AF%8F%E6%97%A5%20%E7%95%99%E7%97%95%26%E6%B5%8B%E8%AF%95&semantic=%E4%BC%9A%E8%AE%AE%E8%AE%B0%E5%BD%95&day=2026-12-17&limit=20"
     );
   });
 
-  test("omits empty parameters and supports day-only queries", () => {
-    expect(buildRecordsUrl("http://h:8787", {})).toBe("http://h:8787/records");
-    expect(buildRecordsUrl("http://h:8787", { q: "  ", day: "2026-01-05" })).toBe(
-      "http://h:8787/records?day=2026-01-05"
+  test("omits empty parameters and supports day-only browse queries", () => {
+    expect(buildRecordsJsonUrl("http://h:8787", {})).toBe("http://h:8787/records.json");
+    expect(buildRecordsJsonUrl("http://h:8787", { q: "  ", day: "2026-01-05" })).toBe(
+      "http://h:8787/records.json?day=2026-01-05"
     );
-    expect(buildRecordsUrl("http://h:8787", { q: "a+b?c" })).toBe(
-      "http://h:8787/records?q=a%2Bb%3Fc"
+    expect(buildRecordsJsonUrl("http://h:8787", { q: "a+b?c" })).toBe(
+      "http://h:8787/records.json?q=a%2Bb%3Fc"
     );
   });
 
   test("rejects invalid day and limit values", () => {
-    expect(() => buildRecordsUrl("http://h:8787", { day: "2026/12/17" })).toThrow(RangeError);
-    expect(() => buildRecordsUrl("http://h:8787", { day: "2026-02-30" })).toThrow(RangeError);
-    expect(() => buildRecordsUrl("http://h:8787", { limit: 0 })).toThrow(RangeError);
-    expect(() => buildRecordsUrl("http://h:8787", { limit: 1.5 })).toThrow(RangeError);
-    expect(() => buildRecordsUrl("http://h:8787", { limit: -2 })).toThrow(RangeError);
+    expect(() => buildRecordsJsonUrl("http://h:8787", { day: "2026/12/17" })).toThrow(RangeError);
+    expect(() => buildRecordsJsonUrl("http://h:8787", { day: "2026-02-30" })).toThrow(RangeError);
+    expect(() => buildRecordsJsonUrl("http://h:8787", { limit: 0 })).toThrow(RangeError);
+    expect(() => buildRecordsJsonUrl("http://h:8787", { limit: 1.5 })).toThrow(RangeError);
+    expect(() => buildRecordsJsonUrl("http://h:8787", { limit: -2 })).toThrow(RangeError);
   });
 
   test("builds daily URL and validates the date", () => {
@@ -94,6 +95,143 @@ describe("local date formatting", () => {
   });
 });
 
+describe("JSON records client", () => {
+  const sample = {
+    ok: true,
+    query: { q: "翁奇村", semantic: null, day: null, limit: 20 },
+    query_summary: "关键词=翁奇村",
+    total: 1,
+    returned: 1,
+    records: [
+      {
+        id: "r1",
+        day: "2026-12-17",
+        kind: "pdf",
+        status: "done",
+        title: "翁奇村调研",
+        highlights: [{ field: "summary", label: "摘要", text: "x", excerpt: "…翁奇村…" }],
+        entities: [{ field: "place", value: "翁奇村" }],
+        attachments: [],
+        entity_total: 17,
+        attachment_total: 5,
+      },
+    ],
+  };
+
+  test("searchRecordsJson requests /records.json with JSON accept header", async () => {
+    let seenUrl = "";
+    let seenInit: any;
+    const fetchImpl: typeof fetch = (async (input: any, init: any) => {
+      seenUrl = String(input);
+      seenInit = init;
+      return new Response(JSON.stringify(sample), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const parsed = await searchRecordsJson(
+      "http://h:8787/",
+      { q: "翁奇村", day: "2026-12-17", limit: 20 },
+      { fetchImpl }
+    );
+    expect(parsed).toEqual(sample);
+    expect(seenUrl).toBe(
+      "http://h:8787/records.json?q=%E7%BF%81%E5%A5%87%E6%9D%91&day=2026-12-17&limit=20"
+    );
+    expect(seenInit.method).toBe("GET");
+    expect(seenInit.headers.Accept).toBe("application/json");
+    expect(seenInit.signal).toBeTruthy();
+  });
+
+  test("returns empty result payload unchanged", async () => {
+    const empty = { ok: true, total: 0, returned: 0, records: [] };
+    const fetchImpl: typeof fetch = (async () =>
+      new Response(JSON.stringify(empty), { status: 200 })) as unknown as typeof fetch;
+    expect(await searchRecordsJson("http://h:8787", { q: "none" }, { fetchImpl })).toEqual(empty);
+  });
+
+  test("ok:false payload becomes ApiError(kind=server) with friendly message", async () => {
+    const fetchImpl: typeof fetch = (async () =>
+      new Response(JSON.stringify({ ok: false, error: "搜索服务内部异常" }), {
+        status: 200,
+      })) as unknown as typeof fetch;
+
+    let caught: unknown;
+    try {
+      await searchRecordsJson("http://h:8787", { q: "x" }, { fetchImpl });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).kind).toBe("server");
+    const msg = apiErrorMessage(caught);
+    expect(msg).toContain("搜索服务内部异常");
+  });
+
+  test("non-2xx response becomes ApiError(kind=http) with status", async () => {
+    const fetchImpl: typeof fetch = (async () =>
+      new Response('{"ok":false,"error":"bad gateway"}', { status: 502 })) as unknown as typeof fetch;
+
+    let caught: unknown;
+    try {
+      await searchRecordsJson("http://h:8787", { q: "x" }, { fetchImpl });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).kind).toBe("http");
+    expect((caught as ApiError).status).toBe(502);
+    expect(apiErrorMessage(caught)).toContain("HTTP 502");
+  });
+
+  test("invalid JSON body becomes ApiError(kind=invalid)", async () => {
+    const fetchImpl: typeof fetch = (async () =>
+      new Response("not json", { status: 200 })) as unknown as typeof fetch;
+
+    let caught: unknown;
+    try {
+      await fetchJson("http://h:8787/records.json", { fetchImpl });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect((caught as ApiError).kind).toBe("invalid");
+    expect(apiErrorMessage(caught)).toContain("JSON");
+  });
+
+  test("network failure and timeout are normalized for JSON requests", async () => {
+    const networkFetch: typeof fetch = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    let networkErr: unknown;
+    try {
+      await fetchJson("http://h:8787/records.json", { fetchImpl: networkFetch });
+    } catch (err) {
+      networkErr = err;
+    }
+    expect((networkErr as ApiError).kind).toBe("network");
+    expect(apiErrorMessage(networkErr)).toContain("CORS");
+
+    const timeoutFetch: typeof fetch = ((_input: any, init: any) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      })) as unknown as typeof fetch;
+    let timeoutErr: unknown;
+    try {
+      await fetchJson("http://h:8787/records.json", { fetchImpl: timeoutFetch, timeoutMs: 20 });
+    } catch (err) {
+      timeoutErr = err;
+    }
+    expect((timeoutErr as ApiError).kind).toBe("timeout");
+    expect(apiErrorMessage(timeoutErr)).toContain("请求超时");
+  });
+});
+
 describe("fetchMarkdown error handling", () => {
   test("returns markdown text on success", async () => {
     let seenUrl = "";
@@ -107,23 +245,21 @@ describe("fetchMarkdown error handling", () => {
       });
     }) as unknown as typeof fetch;
 
-    const text = await fetchMarkdown("http://h:8787/records?q=x", { fetchImpl });
+    const text = await fetchMarkdown("http://h:8787/daily/2026-12-17.md", { fetchImpl });
     expect(text).toBe("# 结果\n\n- [2026-12-17 09:00 a.md] 示例");
-    expect(seenUrl).toBe("http://h:8787/records?q=x");
+    expect(seenUrl).toBe("http://h:8787/daily/2026-12-17.md");
     expect(seenMethod).toBe("GET");
   });
 
-  test("searchRecords and fetchDaily hit the expected URLs", async () => {
+  test("fetchDaily hits the expected daily markdown URL", async () => {
     const calls: string[] = [];
     const fetchImpl: typeof fetch = (async (input: any) => {
       calls.push(String(input));
-      return new Response("ok", { status: 200 });
+      return new Response("# 日报", { status: 200 });
     }) as unknown as typeof fetch;
 
-    expect(await searchRecords("http://h:8787/", { q: "周报", day: "2026-12-17", limit: 5 }, { fetchImpl })).toBe("ok");
-    expect(await fetchDaily("http://h:8787", "2026-12-17", { fetchImpl })).toBe("ok");
-    expect(calls[0]).toBe("http://h:8787/records?q=%E5%91%A8%E6%8A%A5&day=2026-12-17&limit=5");
-    expect(calls[1]).toBe("http://h:8787/daily/2026-12-17.md");
+    expect(await fetchDaily("http://h:8787", "2026-12-17", { fetchImpl })).toBe("# 日报");
+    expect(calls[0]).toBe("http://h:8787/daily/2026-12-17.md");
   });
 
   test("HTTP error becomes ApiError(kind=http) with status", async () => {
@@ -150,7 +286,7 @@ describe("fetchMarkdown error handling", () => {
 
     let caught: unknown;
     try {
-      await searchRecords("http://h:8787", { q: "x" }, { fetchImpl });
+      await fetchDaily("http://h:8787", "2026-12-17", { fetchImpl });
     } catch (err) {
       caught = err;
     }
@@ -175,7 +311,7 @@ describe("fetchMarkdown error handling", () => {
 
     let caught: unknown;
     try {
-      await fetchMarkdown("http://h:8787/records?q=slow", { fetchImpl, timeoutMs: 20 });
+      await fetchMarkdown("http://h:8787/daily/2026-12-17.md", { fetchImpl, timeoutMs: 20 });
     } catch (err) {
       caught = err;
     }
@@ -194,7 +330,7 @@ describe("fetchMarkdown error handling", () => {
 
     let caught: unknown;
     try {
-      await fetchMarkdown("http://h:8787/records", { fetchImpl, timeoutMs: 1000 });
+      await fetchMarkdown("http://h:8787/daily/2026-12-17.md", { fetchImpl, timeoutMs: 1000 });
     } catch (err) {
       caught = err;
     }

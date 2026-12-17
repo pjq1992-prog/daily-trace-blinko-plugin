@@ -5,7 +5,7 @@
 
 import { normalizeBaseUrl } from "./config";
 
-export type ApiErrorKind = "timeout" | "network" | "http" | "aborted" | "invalid";
+export type ApiErrorKind = "timeout" | "network" | "http" | "aborted" | "invalid" | "server";
 
 export interface ApiErrorOptions {
   status?: number;
@@ -97,10 +97,10 @@ export function parseLocalDateValue(value: unknown, now: Date = new Date()): str
 }
 
 /**
- * Build `<base>/records` URL with encoded query parameters.
+ * Build `<base>/records.json` URL with encoded query parameters.
  * Parameters are appended in a stable order: q, semantic, day, limit.
  */
-export function buildRecordsUrl(base: string, query: RecordsQuery = {}): string {
+export function buildRecordsJsonUrl(base: string, query: RecordsQuery = {}): string {
   const root = normalizeBaseUrl(base);
   const parts: string[] = [];
 
@@ -127,7 +127,7 @@ export function buildRecordsUrl(base: string, query: RecordsQuery = {}): string 
     parts.push(`limit=${limit}`);
   }
 
-  return parts.length > 0 ? `${root}/records?${parts.join("&")}` : `${root}/records`;
+  return parts.length > 0 ? `${root}/records.json?${parts.join("&")}` : `${root}/records.json`;
 }
 
 /**
@@ -160,6 +160,8 @@ export function apiErrorMessage(error: unknown): string {
         return "请求已取消。";
       case "invalid":
         return error.message || "请求参数无效。";
+      case "server":
+        return `每日留痕服务返回错误：${error.message || "未知错误"}。`;
     }
   }
   if (error instanceof RangeError) return error.message;
@@ -226,13 +228,92 @@ export async function fetchMarkdown(url: string, options: RequestOptions = {}): 
   }
 }
 
-export async function searchRecords(
+/**
+ * Fetch a JSON response with timeout and normalized error handling.
+ * Non-2xx responses and `{ ok: false, error }` payloads become ApiErrors.
+ */
+export async function fetchJson(url: string, options: RequestOptions = {}): Promise<unknown> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchImpl = options.fetchImpl ?? (typeof fetch !== "undefined" ? fetch.bind(globalThis) : undefined);
+  if (!fetchImpl) {
+    throw new ApiError("network", "当前环境不支持 fetch。", { url });
+  }
+
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : undefined;
+  let timedOut = false;
+  const timer = controller
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs)
+    : undefined;
+
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: controller?.signal,
+    });
+
+    if (!response.ok) {
+      let detail = "";
+      try {
+        detail = (await response.text()).trim().slice(0, 200);
+      } catch {
+        detail = "";
+      }
+      throw new ApiError(
+        "http",
+        `HTTP ${response.status}${detail ? `: ${detail}` : ""}`,
+        { status: response.status, url }
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = await response.json();
+    } catch (error) {
+      throw new ApiError("invalid", "每日留痕服务返回的不是有效 JSON。", {
+        url,
+        cause: error,
+      });
+    }
+
+    if (parsed && typeof parsed === "object" && (parsed as { ok?: unknown }).ok === false) {
+      const message = (parsed as { error?: unknown }).error;
+      throw new ApiError(
+        "server",
+        typeof message === "string" && message.trim() ? message.trim() : "服务处理失败",
+        { url }
+      );
+    }
+
+    return parsed;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (isAbortError(error)) {
+      if (timedOut) {
+        throw new ApiError("timeout", `Request timed out after ${timeoutMs}ms`, { url, cause: error });
+      }
+      throw new ApiError("aborted", "Request was aborted", { url, cause: error });
+    }
+    throw new ApiError(
+      "network",
+      `Network request failed: ${error instanceof Error ? error.message : String(error)}`,
+      { url, cause: error }
+    );
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function searchRecordsJson(
   base: string,
   query: RecordsQuery = {},
   options: RequestOptions = {}
-): Promise<string> {
-  const url = buildRecordsUrl(base, query);
-  return fetchMarkdown(url, options);
+): Promise<unknown> {
+  const url = buildRecordsJsonUrl(base, query);
+  return fetchJson(url, options);
 }
 
 export async function fetchDaily(
