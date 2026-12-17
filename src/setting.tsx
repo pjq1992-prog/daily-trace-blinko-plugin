@@ -3,11 +3,16 @@ import type { JSXInternal } from "preact/src/jsx";
 import {
   DEFAULT_API_BASE,
   getCachedBaseUrl,
+  getCachedFileToken,
   isValidBaseUrl,
   loadApiBase,
+  loadFileToken,
   normalizeBaseUrl,
+  normalizeFileToken,
   saveApiBase,
+  saveFileToken,
 } from "./core/config";
+import { resetFloatingPosition } from "./core/floating";
 import { PLUGIN_CSS } from "./styles";
 
 function toast(type: "success" | "error", message: string): void {
@@ -21,13 +26,16 @@ function toast(type: "success" | "error", message: string): void {
 
 export function Setting(): JSXInternal.Element {
   const [value, setValue] = useState(getCachedBaseUrl());
+  const [fileToken, setFileToken] = useState(getCachedFileToken());
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
-    loadApiBase().then((loaded) => {
-      if (active) setValue(loaded);
+    Promise.all([loadApiBase(), loadFileToken()]).then(([loadedBase, loadedToken]) => {
+      if (!active) return;
+      setValue(loadedBase);
+      setFileToken(loadedToken);
     });
     return () => {
       active = false;
@@ -45,18 +53,21 @@ export function Setting(): JSXInternal.Element {
     setSaving(true);
     setMessage(null);
     try {
-      const result = await saveApiBase(candidate);
-      setValue(result.value);
-      if (!result.persistedToBlinko && !result.persistedToLocal) {
+      const [baseResult, tokenResult] = await Promise.all([
+        saveApiBase(candidate),
+        saveFileToken(fileToken),
+      ]);
+      setValue(baseResult.value);
+      setFileToken(tokenResult.value);
+      const basePersisted = baseResult.persistedToBlinko || baseResult.persistedToLocal;
+      const tokenPersisted = tokenResult.persistedToBlinko || tokenResult.persistedToLocal;
+      if (!basePersisted && !tokenPersisted) {
         const text = "保存失败：Blinko 设置与 localStorage 均不可用。";
         setMessage({ type: "err", text });
         toast("error", text);
       } else {
-        const suffix =
-          result.persistedToBlinko || result.persistedToLocal
-            ? ""
-            : "（未持久化）";
-        const text = `已保存 API 地址：${result.value}${suffix}`;
+        const tokenSuffix = tokenResult.value ? "，文件访问 Token 已保存" : "，文件访问 Token 留空（不携带 token）";
+        const text = `已保存 API 地址：${baseResult.value}${tokenSuffix}`;
         setMessage({ type: "ok", text });
         toast("success", text);
         try {
@@ -77,6 +88,19 @@ export function Setting(): JSXInternal.Element {
   const handleReset = () => {
     setValue(DEFAULT_API_BASE);
     setMessage(null);
+  };
+
+  const handleResetFloating = () => {
+    try {
+      resetFloatingPosition();
+      const text = "已恢复悬浮按钮默认位置";
+      setMessage({ type: "ok", text });
+      toast("success", text);
+    } catch (err) {
+      const text = `恢复默认位置失败：${err instanceof Error ? err.message : String(err)}`;
+      setMessage({ type: "err", text });
+      toast("error", text);
+    }
   };
 
   return (
@@ -103,6 +127,28 @@ export function Setting(): JSXInternal.Element {
         </div>
       </div>
 
+      <div class="dt-setting-row">
+        <label class="dt-setting-label" for="dt-file-token">
+          文件访问 Token（可选）
+        </label>
+        <input
+          id="dt-file-token"
+          class="dt-input"
+          type="password"
+          value={fileToken}
+          placeholder="留空则不带 token（后端未设置 FILE_ACCESS_TOKEN 时留空）"
+          autocomplete="off"
+          onInput={(e) => setFileToken(e.currentTarget.value)}
+        />
+        <div class="dt-setting-help">
+          当每日留痕后端设置了 FILE_ACCESS_TOKEN 时填写同一 token，插件会在附件与图片 URL
+          后附带 <code>?token=…</code> 访问文件；留空则不带 token。
+        </div>
+        <div class="dt-setting-help">
+          当前填写值：{normalizeFileToken(fileToken) ? "已填写（保存后生效）" : "未填写"}
+        </div>
+      </div>
+
       {message && (
         <div
           class={`dt-setting-msg ${message.type === "ok" ? "dt-setting-msg-ok" : "dt-setting-msg-err"}`}
@@ -123,6 +169,9 @@ export function Setting(): JSXInternal.Element {
         </button>
         <button type="button" class="dt-btn" disabled={saving} onClick={handleReset}>
           恢复默认
+        </button>
+        <button type="button" class="dt-btn" disabled={saving} onClick={handleResetFloating}>
+          恢复悬浮按钮默认位置
         </button>
       </div>
     </div>

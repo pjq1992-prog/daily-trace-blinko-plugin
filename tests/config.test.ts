@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import {
   CONFIG_KEY,
   DEFAULT_API_BASE,
+  FILE_TOKEN_CONFIG_KEY,
+  FILE_TOKEN_STORAGE_KEY,
   PLUGIN_NAME,
   STORAGE_KEY,
+  getCachedFileToken,
   isValidBaseUrl,
   loadApiBase,
+  loadFileToken,
   normalizeBaseUrl,
+  normalizeFileToken,
   resetConfigCacheForTests,
   saveApiBase,
+  saveFileToken,
   type BlinkoConfigLike,
   type StorageLike,
 } from "../src/core/config";
@@ -165,5 +171,134 @@ describe("URL validation and normalization", () => {
     expect(isValidBaseUrl("javascript:alert(1)")).toBe(false);
     expect(isValidBaseUrl("")).toBe(false);
     expect(isValidBaseUrl(null)).toBe(false);
+  });
+});
+
+describe("file token config load and save", () => {
+  test("constants match contract", () => {
+    expect(FILE_TOKEN_CONFIG_KEY).toBe("fileToken");
+    expect(FILE_TOKEN_STORAGE_KEY).toBe("daily-trace-entry:fileToken");
+  });
+
+  test("prefers Blinko fileToken and mirrors to localStorage", async () => {
+    const storage = memoryStorage({ [FILE_TOKEN_STORAGE_KEY]: "local-token" });
+    const config: BlinkoConfigLike = {
+      getPluginConfig: {
+        query: async ({ pluginName }) => {
+          expect(pluginName).toBe(PLUGIN_NAME);
+          return { fileToken: "  blinko-token  " };
+        },
+      },
+    };
+    expect(await loadFileToken({ storage, config })).toBe("blinko-token");
+    expect(storage.data.get(FILE_TOKEN_STORAGE_KEY)).toBe("blinko-token");
+    expect(getCachedFileToken()).toBe("blinko-token");
+  });
+
+  test("explicit empty Blinko token clears local mirror", async () => {
+    const storage = memoryStorage({ [FILE_TOKEN_STORAGE_KEY]: "stale-token" });
+    const config: BlinkoConfigLike = {
+      getPluginConfig: { query: async () => ({ fileToken: "" }) },
+    };
+    expect(await loadFileToken({ storage, config })).toBe("");
+    expect(storage.data.get(FILE_TOKEN_STORAGE_KEY)).toBe("");
+  });
+
+  test("falls back to localStorage and then empty string", async () => {
+    const storage = memoryStorage({ [FILE_TOKEN_STORAGE_KEY]: " local-only " });
+    expect(await loadFileToken({ storage, config: null })).toBe("local-only");
+    expect(await loadFileToken({ storage: memoryStorage(), config: null })).toBe("");
+    expect(await loadFileToken({ storage: null, config: null })).toBe("");
+    const failing: BlinkoConfigLike = {
+      getPluginConfig: {
+        query: async () => {
+          throw new Error("down");
+        },
+      },
+    };
+    expect(await loadFileToken({ storage, config: failing })).toBe("local-only");
+    const missingKey: BlinkoConfigLike = {
+      getPluginConfig: { query: async () => ({ apiBase: "http://x" }) },
+    };
+    expect(await loadFileToken({ storage, config: missingKey })).toBe("local-only");
+  });
+
+  test("ignores broken storage", async () => {
+    const storage: StorageLike = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+    };
+    expect(await loadFileToken({ storage, config: null })).toBe("");
+  });
+
+  test("saves to both Blinko config and localStorage and can clear", async () => {
+    const storage = memoryStorage();
+    const calls: any[] = [];
+    const config: BlinkoConfigLike = {
+      setPluginConfig: {
+        mutate: async (params) => {
+          calls.push(params);
+        },
+      },
+    };
+    const result = await saveFileToken("  tok-123  ", { storage, config });
+    expect(result).toEqual({
+      value: "tok-123",
+      persistedToBlinko: true,
+      persistedToLocal: true,
+    });
+    expect(calls).toEqual([
+      { pluginName: PLUGIN_NAME, key: FILE_TOKEN_CONFIG_KEY, value: "tok-123" },
+    ]);
+    expect(storage.data.get(FILE_TOKEN_STORAGE_KEY)).toBe("tok-123");
+    expect(getCachedFileToken()).toBe("tok-123");
+
+    const cleared = await saveFileToken("", { storage, config });
+    expect(cleared.value).toBe("");
+    expect(storage.data.get(FILE_TOKEN_STORAGE_KEY)).toBe("");
+    expect(calls[1]).toEqual({ pluginName: PLUGIN_NAME, key: FILE_TOKEN_CONFIG_KEY, value: "" });
+  });
+
+  test("continues when one backend fails", async () => {
+    const storage = memoryStorage();
+    const failingConfig: BlinkoConfigLike = {
+      setPluginConfig: {
+        mutate: async () => {
+          throw new Error("forbidden");
+        },
+      },
+    };
+    const r1 = await saveFileToken("tok", { storage, config: failingConfig });
+    expect(r1.persistedToBlinko).toBe(false);
+    expect(r1.persistedToLocal).toBe(true);
+
+    const brokenStorage: StorageLike = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("quota");
+      },
+    };
+    let received: unknown;
+    const config: BlinkoConfigLike = {
+      setPluginConfig: {
+        mutate: async (params) => {
+          received = params.value;
+        },
+      },
+    };
+    const r2 = await saveFileToken(" tok2 ", { storage: brokenStorage, config });
+    expect(r2.persistedToBlinko).toBe(true);
+    expect(r2.persistedToLocal).toBe(false);
+    expect(received).toBe("tok2");
+  });
+
+  test("normalizeFileToken trims and coerces non-strings", () => {
+    expect(normalizeFileToken(" a ")).toBe("a");
+    expect(normalizeFileToken(123)).toBe("");
+    expect(normalizeFileToken(null)).toBe("");
   });
 });

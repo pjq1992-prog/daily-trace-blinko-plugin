@@ -141,6 +141,32 @@ export function buildDailyUrl(base: string, date: string): string {
   return `${root}/daily/${date}.md`;
 }
 
+export interface BuildFileUrlOptions {
+  download?: boolean;
+}
+
+/**
+ * Build `<base>/files/<encoded attachment id>`.
+ * When `fileToken` is non-empty, `?token=<encoded token>` is appended so the
+ * backend's optional FILE_ACCESS_TOKEN check can pass. `opts.download` adds
+ * `download=1` to force an attachment download.
+ */
+export function buildFileUrl(
+  base: string,
+  attachmentId: string,
+  fileToken?: string,
+  opts: BuildFileUrlOptions = {}
+): string {
+  const root = normalizeBaseUrl(base);
+  const id = encodeURIComponent(String(attachmentId ?? ""));
+  const params: string[] = [];
+  const token = typeof fileToken === "string" ? fileToken.trim() : "";
+  if (token) params.push(`token=${encodeURIComponent(token)}`);
+  if (opts.download) params.push("download=1");
+  const query = params.length > 0 ? `?${params.join("&")}` : "";
+  return `${root}/files/${id}${query}`;
+}
+
 function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const name = (error as { name?: unknown }).name;

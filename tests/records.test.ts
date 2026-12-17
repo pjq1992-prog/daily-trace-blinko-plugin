@@ -4,8 +4,10 @@ import {
   buildRecordCard,
   buildResultSummary,
   entityFieldLabel,
+  findAttachmentByName,
   highlightLabel,
   highlightTextHtml,
+  isImageAttachment,
   kindLabel,
   normalizeRecordsResponse,
   splitKeywords,
@@ -304,5 +306,137 @@ describe("result summary and empty state", () => {
       hint: "建议：换个更短或更常见的关键词。",
     });
     expect(buildEmptyState({ day: "2026-12-17" }).title).toBe("没有找到 2026-12-17 的记录");
+  });
+});
+
+describe("attachments v1.0.3 contract", () => {
+  test("normalizes id/mime/kind and all_attachments", () => {
+    const result = normalizeRecordsResponse({
+      ok: true,
+      records: [
+        {
+          id: "r1",
+          title: "附件记录",
+          attachments: [
+            { id: "att-1", filename: "a.jpg", path: "raw/a.jpg", mime: "image/jpeg", kind: "photo", matched: true },
+          ],
+          all_attachments: [
+            { id: "att-1", filename: "a.jpg", path: "raw/a.jpg", mime: "image/jpeg", kind: "photo", matched: true },
+            { id: "att-2", filename: "b.pdf", path: "raw/b.pdf", mime: "application/pdf", kind: "pdf", matched: false },
+          ],
+          attachment_total: 2,
+        },
+      ],
+    });
+    const record = result.records[0];
+    expect(record.attachments[0].id).toBe("att-1");
+    expect(record.attachments[0].mime).toBe("image/jpeg");
+    expect(record.attachments[0].kind).toBe("photo");
+    expect(record.allAttachmentsComplete).toBe(true);
+    expect(record.allAttachments.length).toBe(2);
+    expect(record.allAttachments[1].id).toBe("att-2");
+    expect(record.allAttachments[1].matched).toBe(false);
+
+    const card = buildRecordCard(record);
+    expect(card.attachments[0].id).toBe("att-1");
+    expect(card.attachments[0].previewable).toBe(true);
+    expect(card.allAttachments.length).toBe(2);
+    expect(card.allAttachments[0].matched).toBe(true);
+    expect(card.allAttachments[1].matched).toBe(false);
+    expect(card.showAllAttachments).toBe(true);
+  });
+
+  test("old backend without all_attachments falls back to attachments and degrades to note", () => {
+    const result = normalizeRecordsResponse({
+      ok: true,
+      records: [
+        {
+          id: "old",
+          title: "旧后端",
+          attachments: [{ filename: "a.jpg", path: "raw/a.jpg", matched: true }],
+          attachment_total: 5,
+        },
+      ],
+    });
+    const record = result.records[0];
+    expect(record.allAttachmentsComplete).toBe(false);
+    expect(record.allAttachments.length).toBe(1);
+    expect(record.allAttachments[0].filename).toBe("a.jpg");
+    expect(record.allAttachments[0].matched).toBe(true);
+    const card = buildRecordCard(record);
+    expect(card.showAllAttachments).toBe(false);
+    expect(card.hiddenAttachmentCount).toBe(4);
+  });
+
+  test("shows all-attachments toggle when matched attachment missing from matched list", () => {
+    const result = normalizeRecordsResponse({
+      ok: true,
+      records: [
+        {
+          id: "r2",
+          title: "未展示",
+          attachments: [],
+          all_attachments: [{ id: "x", filename: "x.png", path: "p", mime: "image/png", matched: false }],
+          attachment_total: 1,
+        },
+      ],
+    });
+    const card = buildRecordCard(result.records[0]);
+    expect(card.showAllAttachments).toBe(true);
+    expect(card.allAttachments.length).toBe(1);
+    expect(card.allAttachments[0].matched).toBe(false);
+    expect(card.hiddenAttachmentCount).toBe(1);
+  });
+
+  test("hiddenAttachmentCount / showAll false when all matched and no extra", () => {
+    const result = normalizeRecordsResponse({
+      ok: true,
+      records: [
+        {
+          id: "r3",
+          title: "全匹配",
+          attachments: [{ id: "i1", filename: "p.jpg", path: "p", mime: "image/jpeg", matched: true }],
+          all_attachments: [{ id: "i1", filename: "p.jpg", path: "p", mime: "image/jpeg", matched: true }],
+          attachment_total: 1,
+        },
+      ],
+    });
+    const card = buildRecordCard(result.records[0]);
+    expect(card.showAllAttachments).toBe(false);
+    expect(card.hiddenAttachmentCount).toBe(0);
+    expect(card.allAttachments.length).toBe(1);
+  });
+
+  test("isImageAttachment covers previewable formats and excludes hard-to-decode ones", () => {
+    expect(isImageAttachment({ mime: "image/jpeg", filename: "a.jpg" })).toBe(true);
+    expect(isImageAttachment({ mime: "image/png; charset=binary", filename: "a.png" })).toBe(true);
+    expect(isImageAttachment({ mime: "image/webp" })).toBe(true);
+    expect(isImageAttachment({ mime: "image/avif" })).toBe(true);
+    expect(isImageAttachment({ mime: "image/gif" })).toBe(true);
+    expect(isImageAttachment({ mime: "image/bmp" })).toBe(true);
+    expect(isImageAttachment({ filename: "photo.PNG" })).toBe(true);
+    expect(isImageAttachment({ filename: "photo.jpeg" })).toBe(true);
+    expect(isImageAttachment({ filename: "photo.avif" })).toBe(true);
+    expect(isImageAttachment({ filename: "archive" })).toBe(false);
+    expect(isImageAttachment({ mime: "application/pdf", filename: "a.pdf" })).toBe(false);
+    expect(isImageAttachment({ mime: "image/heic", filename: "a.heic" })).toBe(false);
+    expect(isImageAttachment({ mime: "image/heif", filename: "a.heif" })).toBe(false);
+    expect(isImageAttachment({ mime: "image/tiff", filename: "a.tiff" })).toBe(false);
+    expect(isImageAttachment({ mime: "image/heic", filename: "a.jpg" })).toBe(true);
+    expect(isImageAttachment(null)).toBe(false);
+    expect(isImageAttachment(undefined)).toBe(false);
+  });
+
+  test("findAttachmentByName matches exact first then case-insensitive", () => {
+    const list = [
+      { filename: "AA.jpg", id: "1" },
+      { filename: "b.pdf", id: "2" },
+      { filename: "a.jpg", id: "3" },
+    ];
+    expect(findAttachmentByName(list, "a.jpg")?.id).toBe("3");
+    expect(findAttachmentByName(list, "B.PDF")?.id).toBe("2");
+    expect(findAttachmentByName(list, "missing.txt")).toBeNull();
+    expect(findAttachmentByName(list, "")).toBeNull();
+    expect(findAttachmentByName(list, null)).toBeNull();
   });
 });

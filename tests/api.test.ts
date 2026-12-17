@@ -3,6 +3,7 @@ import {
   ApiError,
   apiErrorMessage,
   buildDailyUrl,
+  buildFileUrl,
   buildRecordsJsonUrl,
   fetchDaily,
   fetchJson,
@@ -354,5 +355,50 @@ describe("fetchMarkdown error handling", () => {
     expect(called).toBe(false);
     expect(caught).toBeInstanceOf(RangeError);
     expect(apiErrorMessage(caught)).toContain("Invalid date");
+  });
+});
+
+describe("attachment file URL building", () => {
+  test("builds /files/<encoded id> without token", () => {
+    expect(buildFileUrl("http://h:8787/", "att-1")).toBe("http://h:8787/files/att-1");
+    expect(buildFileUrl("http://h:8787", "a/b c?d")).toBe(
+      "http://h:8787/files/a%2Fb%20c%3Fd"
+    );
+  });
+
+  test("appends encoded token when provided and trims it", () => {
+    expect(buildFileUrl("http://h:8787", "id-1", "secret token&x=1")).toBe(
+      "http://h:8787/files/id-1?token=secret%20token%26x%3D1"
+    );
+    expect(buildFileUrl("http://h:8787", "id-1", "   ")).toBe("http://h:8787/files/id-1");
+    expect(buildFileUrl("http://h:8787", "id-1", "")).toBe("http://h:8787/files/id-1");
+    expect(buildFileUrl("http://h:8787", "id-1", undefined)).toBe("http://h:8787/files/id-1");
+  });
+
+  test("adds download=1 with correct separator", () => {
+    expect(buildFileUrl("http://h:8787", "id-1", undefined, { download: true })).toBe(
+      "http://h:8787/files/id-1?download=1"
+    );
+    expect(buildFileUrl("http://h:8787", "id-1", "tok", { download: true })).toBe(
+      "http://h:8787/files/id-1?token=tok&download=1"
+    );
+    expect(buildFileUrl("http://h:8787", "id-1", "tok", { download: false })).toBe(
+      "http://h:8787/files/id-1?token=tok"
+    );
+  });
+
+  test("does not log the token", () => {
+    const calls: unknown[][] = [];
+    const originalLog = console.log;
+    const originalWarn = console.warn;
+    console.log = (...args: unknown[]) => calls.push(args);
+    console.warn = (...args: unknown[]) => calls.push(args);
+    try {
+      buildFileUrl("http://h:8787", "id-1", "super-secret-token");
+    } finally {
+      console.log = originalLog;
+      console.warn = originalWarn;
+    }
+    expect(calls).toEqual([]);
   });
 });

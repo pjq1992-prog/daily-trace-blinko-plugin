@@ -24,6 +24,9 @@ export interface RecordEntity {
 export interface RecordAttachment {
   filename: string;
   path: string;
+  id?: string;
+  mime?: string;
+  kind?: string;
   matched?: boolean;
 }
 
@@ -37,6 +40,8 @@ export interface RecordItem {
   highlights: RecordHighlight[];
   entities: RecordEntity[];
   attachments: RecordAttachment[];
+  allAttachments: RecordAttachment[];
+  allAttachmentsComplete: boolean;
   entityTotal: number;
   attachmentTotal: number;
 }
@@ -141,12 +146,30 @@ function normalizeAttachment(raw: unknown): RecordAttachment | null {
   const filename = asString(obj.filename).trim();
   if (!filename) return null;
   const path = asString(obj.path);
+  const id = asString(obj.id).trim();
+  const mime = asString(obj.mime).trim();
+  const kind = asString(obj.kind).trim();
   const matched = typeof obj.matched === "boolean" ? obj.matched : undefined;
   return {
     filename,
     path,
+    ...(id ? { id } : {}),
+    ...(mime ? { mime } : {}),
+    ...(kind ? { kind } : {}),
     ...(matched !== undefined ? { matched } : {}),
   };
+}
+
+function attachmentIdentity(a: RecordAttachment): string {
+  if (a.id) return `id:${a.id}`;
+  return `file:${a.filename}|${a.path}`;
+}
+
+function sameAttachment(a: RecordAttachment, b: RecordAttachment): boolean {
+  if (a.id && b.id && a.id === b.id) return true;
+  if (a.filename !== b.filename) return false;
+  if (!a.path || !b.path) return true;
+  return a.path === b.path;
 }
 
 function normalizeRecord(raw: unknown): RecordItem | null {
@@ -161,6 +184,14 @@ function normalizeRecord(raw: unknown): RecordItem | null {
   const attachments = Array.isArray(obj.attachments)
     ? obj.attachments.map(normalizeAttachment).filter((a): a is RecordAttachment => a !== null)
     : [];
+  const allAttachmentsRaw = Array.isArray(obj.all_attachments)
+    ? obj.all_attachments.map(normalizeAttachment).filter((a): a is RecordAttachment => a !== null)
+    : null;
+  const allAttachmentsComplete = allAttachmentsRaw !== null;
+  const allAttachments: RecordAttachment[] =
+    allAttachmentsRaw !== null
+      ? allAttachmentsRaw
+      : attachments.map((a) => ({ ...a, matched: a.matched ?? true }));
   return {
     id: asString(obj.id),
     day: asString(obj.day),
@@ -171,6 +202,8 @@ function normalizeRecord(raw: unknown): RecordItem | null {
     highlights,
     entities,
     attachments,
+    allAttachments,
+    allAttachmentsComplete,
     entityTotal: asNumber(obj.entity_total, entities.length),
     attachmentTotal: asNumber(obj.attachment_total, attachments.length),
   };
@@ -285,6 +318,54 @@ export function statusLabel(status: string): string | null {
   return status || null;
 }
 
+const EXCLUDED_IMAGE_MIMES = new Set([
+  "image/heic",
+  "image/heif",
+  "image/heic-sequence",
+  "image/heif-sequence",
+  "image/tiff",
+  "image/tif",
+  "image/x-adobe-dng",
+]);
+
+const PREVIEW_IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"]);
+
+/**
+ * Whether an attachment can be previewed inline in an <img> lightbox.
+ * HEIC/HEIF/TIFF are excluded because mainstream browsers cannot decode them.
+ */
+export function isImageAttachment(
+  attachment: { mime?: string; filename?: string } | null | undefined
+): boolean {
+  if (!attachment) return false;
+  const rawMime = typeof attachment.mime === "string" ? attachment.mime : "";
+  const mime = rawMime.split(";")[0].trim().toLowerCase();
+  if (mime.startsWith("image/") && !EXCLUDED_IMAGE_MIMES.has(mime)) {
+    return true;
+  }
+  const filename = typeof attachment.filename === "string" ? attachment.filename.trim() : "";
+  const dot = filename.lastIndexOf(".");
+  if (dot < 0 || dot === filename.length - 1) return false;
+  const ext = filename.slice(dot + 1).toLowerCase();
+  return PREVIEW_IMAGE_EXTENSIONS.has(ext);
+}
+
+/**
+ * Find the record attachment matching a highlight's filename (exact match
+ * first, then case-insensitive fallback).
+ */
+export function findAttachmentByName<T extends { filename: string }>(
+  attachments: T[],
+  filename: string | null | undefined
+): T | null {
+  const target = typeof filename === "string" ? filename.trim() : "";
+  if (!target || !Array.isArray(attachments)) return null;
+  const exact = attachments.find((a) => a && a.filename === target);
+  if (exact) return exact;
+  const lower = target.toLowerCase();
+  return attachments.find((a) => a && a.filename.trim().toLowerCase() === lower) ?? null;
+}
+
 export interface CardHighlight {
   key: string;
   field: string;
@@ -304,6 +385,11 @@ export interface CardAttachment {
   key: string;
   filename: string;
   path: string;
+  id?: string;
+  mime?: string;
+  kind?: string;
+  matched: boolean;
+  previewable: boolean;
 }
 
 export interface RecordCardModel {
@@ -319,6 +405,8 @@ export interface RecordCardModel {
   entities: CardEntity[];
   hiddenEntityCount: number;
   attachments: CardAttachment[];
+  allAttachments: CardAttachment[];
+  showAllAttachments: boolean;
   hiddenAttachmentCount: number;
 }
 
@@ -356,7 +444,32 @@ export function buildRecordCard(record: RecordItem, index = 0): RecordCardModel 
       key: `${a.filename}-${i}`,
       filename: a.filename,
       path: a.path,
+      ...(a.id ? { id: a.id } : {}),
+      ...(a.mime ? { mime: a.mime } : {}),
+      ...(a.kind ? { kind: a.kind } : {}),
+      matched: true,
+      previewable: isImageAttachment(a),
     })),
+    allAttachments: record.allAttachments.map((a, i) => ({
+      key: `${attachmentIdentity(a)}-${i}`,
+      filename: a.filename,
+      path: a.path,
+      ...(a.id ? { id: a.id } : {}),
+      ...(a.mime ? { mime: a.mime } : {}),
+      ...(a.kind ? { kind: a.kind } : {}),
+      matched:
+        typeof a.matched === "boolean"
+          ? a.matched
+          : record.attachments.some((m) => sameAttachment(a, m)),
+      previewable: isImageAttachment(a),
+    })),
+    showAllAttachments:
+      record.allAttachmentsComplete &&
+      record.allAttachments.length > 0 &&
+      (record.attachmentTotal > record.attachments.length ||
+        record.allAttachments.some(
+          (a) => !record.attachments.some((m) => sameAttachment(a, m))
+        )),
     hiddenAttachmentCount: Math.max(0, record.attachmentTotal - record.attachments.length),
   };
 }
