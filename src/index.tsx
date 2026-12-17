@@ -9,6 +9,7 @@ import zh from "./locales/zh.json";
 import { App } from "./app";
 import { Setting } from "./setting";
 import { extractNoteQuery, noteDate, type NoteLike } from "./core/note";
+import { installFloatingEntry } from "./core/floating";
 
 interface OpenPanelOptions {
   initialQuery?: string;
@@ -41,6 +42,7 @@ System.register([], (exports) => ({
       "default",
       class Plugin implements BasePlugin {
         withSettingPanel = true;
+        private removeFloatingEntry?: () => void;
 
         constructor() {
           Object.assign(this, plugin);
@@ -104,6 +106,15 @@ System.register([], (exports) => ({
             });
           } catch (err) {
             console.warn("[daily-trace-entry] failed to register daily menu", err);
+          }
+
+          try {
+            this.removeFloatingEntry?.();
+            this.removeFloatingEntry = installFloatingEntry(document, () =>
+              this.openPanel()
+            );
+          } catch (err) {
+            console.warn("[daily-trace-entry] failed to mount floating entry", err);
           }
         }
 
@@ -181,6 +192,12 @@ System.register([], (exports) => ({
         }
 
         destroy() {
+          try {
+            this.removeFloatingEntry?.();
+          } catch (err) {
+            console.warn("[daily-trace-entry] failed to remove floating entry", err);
+          }
+          this.removeFloatingEntry = undefined;
           console.log("[daily-trace-entry] plugin destroyed");
         }
       }
