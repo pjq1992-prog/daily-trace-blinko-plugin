@@ -1,0 +1,32 @@
+{
+  "name": "daily-trace-entry-blinko-plugin",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Blinko 内置入口插件：在 Blinko 中搜索每日留痕记录与查看日报",
+  "scripts": {
+    "dev": "blinko-cli dev server",
+    "build": "vite build --mode production",
+    "release:publish": "vite build --mode production && blinko-cli release plugin",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.2",
+    "@types/node": "^22.13.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "blinko": "^0.0.14",
+    "blinko-cli": "^0.0.4",
+    "typescript": "^5.0.0",
+    "vite": "^4.0.0",
+    "vite-plugin-blinko": "^1.0.1"
+  },
+  "dependencies": {
+    "@preact/preset-vite": "^2.10.1",
+    "@types/systemjs": "^6.15.1",
+    "@types/ws": "^8.5.10",
+    "preact": "^10.26.0",
+    "preact-iso": "^2.9.0",
+    "systemjs": "^6.15.1",
+    "ws": "^8.16.0"
+  }
+}

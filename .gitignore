@@ -1,1 +1,10 @@
+# Dependencies and temporary build output
 node_modules/
+dist/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# NOTE: release/ is intentionally NOT ignored.
+# The built installable plugin (release/index.js and any emitted assets)
+# must be committed so it can be installed directly from this repository.

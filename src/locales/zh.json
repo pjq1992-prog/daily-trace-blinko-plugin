@@ -1,0 +1,8 @@
+{
+  "dailyTrace.title": "每日留痕",
+  "dailyTrace.tooltip": "每日留痕：搜索记录 / 查看日报",
+  "dailyTrace.search": "在每日留痕中搜索",
+  "dailyTrace.daily": "查看当日日报",
+  "dailyTrace.apiBase": "每日留痕 API 地址",
+  "dailyTrace.saved": "设置已保存"
+}
